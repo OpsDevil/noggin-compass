@@ -222,6 +222,12 @@ class ClimateWatch:
             log.info(t("climate.off_log", minutes=minutes))
         return Reply(t("climate.off", minutes=minutes) if ringing or silenced else t("climate.off_none"))
 
+    def controls(self) -> tuple[bool, bool]:
+        """(muted, ringing), for the buttons the web page shows: Unmute, or Off and Mute."""
+        with self._lock:
+            muted = self._muted(self.clock())
+            return muted, not muted and any(state.stage == "alarm" for state in self.cold.values())
+
     def status_lines(self) -> list[str]:
         """For /now: an alarm going on, or turned off for now, or muted."""
         lines = []

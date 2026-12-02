@@ -1,0 +1,557 @@
+<!doctype html>
+<html lang="{{lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>noggin-compass</title>
+<style>
+  /* Dark and dim: the page is looked at in a bedroom at night. */
+  :root {
+    color-scheme: dark;
+    --bg: #111213;
+    --card: #1a1b1d;
+    --raised: #232427;
+    --line: #2c2d30;
+    --text: #e6e4e0;
+    --muted: #8f8d89;
+    --accent: #8fb3ff;
+    /* The sides in the colours of the chart, a little lighter for a dark background. */
+    --left: #5b9bf0;
+    --right: #f08a5d;
+    --center: #3cc493;
+    --unknown: #8f8d89;
+    --absent: #55534f;
+    --warn: #f0b45d;
+    --bad: #ff8a7a;
+    --cold: #7fb8ff;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  main {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 400px;
+    grid-template-areas: "picture aside" "history aside";
+    align-items: start;
+    gap: 16px;
+    max-width: 1700px;
+    margin: 0 auto;
+    padding: 16px;
+  }
+  .picture { grid-area: picture; min-width: 0; }
+  aside { grid-area: aside; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  #history { grid-area: history; min-width: 0; }
+  @media (max-width: 980px) {
+    main { grid-template-columns: 1fr; grid-template-areas: "picture" "aside" "history"; padding: 8px; gap: 10px; }
+  }
+
+  .card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 14px 16px;
+  }
+  h2 {
+    margin: 0 0 10px;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+  .muted { color: var(--muted); }
+  .small { font-size: 13px; }
+  .text { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .notice { margin-top: 10px; font-size: 14px; white-space: pre-wrap; color: var(--accent); }
+
+  button {
+    font: inherit;
+    color: var(--text);
+    background: var(--raised);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 8px 12px;
+    min-height: 38px;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: #2b3a57; border-color: #3d5280; }
+  button.sure { border-color: var(--bad); color: var(--bad); }
+  button:disabled { opacity: 0.5; cursor: default; }
+  input[type=time] {
+    font: inherit;
+    color: var(--text);
+    background: var(--raised);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 6px 8px;
+    min-height: 38px;
+  }
+
+  /* The picture */
+  #frame {
+    display: block;
+    width: 100%;
+    max-height: calc(100vh - 70px);
+    object-fit: contain;
+    background: #000;
+    border-radius: 12px;
+  }
+  #empty {
+    display: grid;
+    place-items: center;
+    aspect-ratio: 4 / 3;
+    background: #000;
+    border-radius: 12px;
+    color: var(--muted);
+  }
+  .bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 16px;
+    justify-content: space-between;
+    align-items: center;
+    padding: 8px 2px;
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .bar label { display: flex; gap: 6px; align-items: center; cursor: pointer; user-select: none; }
+  #offline { color: var(--bad); }
+
+  /* Now */
+  .silent { margin-bottom: 10px; padding: 8px 10px; border-radius: 8px; background: #3a2a1c; color: var(--warn); }
+  .head { display: flex; gap: 10px; align-items: baseline; font-size: 19px; line-height: 1.35; }
+  .dot { flex: none; width: 12px; height: 12px; border-radius: 50%; background: var(--absent); transform: translateY(-1px); }
+  .dot.left { background: var(--left); }
+  .dot.right { background: var(--right); }
+  .dot.center { background: var(--center); }
+  .dot.unknown { background: var(--unknown); }
+  .turn { margin-top: 8px; color: var(--muted); }
+  .turn.due { padding: 8px 10px; border-radius: 8px; background: #43261f; color: #ffb4a6; font-weight: 600; }
+  .asleep { margin-top: 8px; }
+  .balance { margin-top: 14px; }
+  .meter { display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: var(--raised); }
+  .meter .left { background: var(--left); }
+  .meter .right { background: var(--right); }
+  .balance .small { margin-top: 6px; }
+
+  /* Thermometers */
+  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+  .tile { padding: 10px 12px; border-radius: 10px; background: var(--raised); border: 1px solid var(--line); }
+  .tile .name { color: var(--muted); font-size: 13px; }
+  .tile .degrees { font-size: 26px; font-weight: 600; line-height: 1.2; }
+  .tile .small { color: var(--muted); }
+  .tile.hot { border-color: var(--right); }
+  .tile.cold { border-color: var(--cold); }
+  .tile.dry, .tile.humid { border-color: var(--warn); }
+  .tile.old .degrees { color: var(--muted); }
+  .tile .battery { color: var(--warn); }
+  .alarm { margin-top: 10px; color: var(--bad); white-space: pre-wrap; }
+  .tips { margin-top: 10px; color: var(--muted); font-size: 13px; white-space: pre-wrap; }
+  .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+
+  /* Sleep outside the crib */
+  .open-nap { padding: 10px 12px; border-radius: 10px; background: #252038; border: 1px solid #3d3460; }
+  .label { margin: 12px 0 6px; color: var(--muted); font-size: 13px; }
+  .chips { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .chips button { padding: 6px 4px; }
+  .times { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .times span { color: var(--muted); }
+  .list { margin: 12px 0 0; padding: 0; list-style: none; }
+  .list li { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; justify-content: space-between; padding: 8px 0; border-top: 1px solid var(--line); }
+  .list li > span { flex: 1 1 160px; }
+  .list .buttons { display: flex; gap: 6px; }
+  .list button { min-height: 32px; padding: 4px 10px; font-size: 14px; }
+
+  /* Chart */
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+  .tabs button { min-height: 32px; padding: 4px 10px; font-size: 14px; }
+  .tabs button.active { background: #2b3a57; border-color: #3d5280; }
+  #chart { display: block; width: 100%; border-radius: 8px; }
+  #history.busy #chart { opacity: 0.5; }
+  #sleep { margin-top: 12px; }
+</style>
+</head>
+<body>
+<main>
+  <section class="picture">
+    <img id="frame" alt="" hidden>
+    <div id="empty"></div>
+    <div class="bar">
+      <span id="caption"></span>
+      <span id="offline" hidden></span>
+      <label><input type="checkbox" id="marked"> <span id="marked-label"></span></label>
+    </div>
+  </section>
+
+  <aside>
+    <section class="card">
+      <div class="silent" id="silent" hidden></div>
+      <div class="head"><span class="dot" id="dot"></span><span id="head"></span></div>
+      <div class="turn" id="turn" hidden></div>
+      <div class="asleep" id="asleep" hidden></div>
+      <div class="balance" id="balance" hidden>
+        <div class="meter"><div class="left" id="meter-left"></div><div class="right" id="meter-right"></div></div>
+        <div class="small muted" id="balance-text"></div>
+      </div>
+    </section>
+
+    <section class="card" id="climate" hidden>
+      <h2 id="climate-title"></h2>
+      <div class="tiles" id="tiles"></div>
+      <div class="alarm" id="alarm" hidden></div>
+      <div class="tips" id="tips" hidden></div>
+      <div class="actions" id="climate-actions"></div>
+      <div class="notice" id="climate-notice" hidden></div>
+    </section>
+
+    <section class="card" id="naps">
+      <h2 id="naps-title"></h2>
+      <div class="open-nap" id="open-nap" hidden>
+        <div id="open-nap-text"></div>
+        <div class="actions" id="open-nap-actions"></div>
+      </div>
+      <button class="primary" id="fell-asleep"></button>
+      <div class="label" id="quick-label"></div>
+      <div class="chips" id="quick"></div>
+      <div class="label" id="time-label"></div>
+      <form class="times" id="add-form">
+        <span id="from-label"></span><input type="time" id="add-from" required>
+        <span id="to-label"></span><input type="time" id="add-to" required>
+        <button type="submit" id="add-button"></button>
+      </form>
+      <div class="notice" id="naps-notice" hidden></div>
+      <ul class="list" id="nap-list"></ul>
+    </section>
+  </aside>
+
+  <section class="card" id="history">
+    <div class="tabs" id="tabs"></div>
+    <img id="chart" alt="" hidden>
+    <div class="small muted" id="chart-note"></div>
+    <div class="text" id="sleep" hidden></div>
+  </section>
+</main>
+<script id="setup" type="application/json">{{setup}}</script>
+<script>
+"use strict";
+const setup = JSON.parse(document.getElementById("setup").textContent);
+const text = setup.text;
+const $ = (id) => document.getElementById(id);
+
+function show(element, value) {
+  element.hidden = !value;
+  if (value) element.textContent = value;
+}
+
+function button(label, onclick, className) {
+  const element = document.createElement("button");
+  element.type = "button";
+  element.textContent = label;
+  if (className) element.className = className;
+  element.onclick = onclick;
+  return element;
+}
+
+// A delete button asks once more on the first press, as a mistaken tap on a phone is easy.
+function deleteButton(data, where) {
+  const element = button(text["nap.btn.delete"]);
+  let timer = null;
+  element.onclick = () => {
+    if (timer) {
+      clearTimeout(timer);
+      press(data, where);
+      return;
+    }
+    element.textContent = text["web.sure"];
+    element.classList.add("sure");
+    timer = setTimeout(() => {
+      timer = null;
+      element.textContent = text["nap.btn.delete"];
+      element.classList.remove("sure");
+    }, 4000);
+  };
+  return element;
+}
+
+// Re-drawn only when what it shows has changed, so a button is not swapped under a finger.
+const drawn = {};
+function once(name, data, draw) {
+  const key = JSON.stringify(data);
+  if (drawn[name] === key) return;
+  drawn[name] = key;
+  draw(data);
+}
+
+async function post(url, body) {
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return response.json();
+}
+
+// A button of the bot pressed here: its answer is said under the card, then the card is read again.
+async function press(data, where) {
+  try {
+    say(where, (await post("/api/press", { data })).text);
+  } catch {
+    say(where, text["web.offline"]);
+  }
+  afterChange();
+}
+
+async function command(value, where) {
+  try {
+    say(where, (await post("/api/command", { text: value })).text);
+  } catch {
+    say(where, text["web.offline"]);
+  }
+  afterChange();
+}
+
+const notices = {};
+function say(where, value) {
+  const element = $(where);
+  show(element, value);
+  clearTimeout(notices[where]);
+  notices[where] = setTimeout(() => { element.hidden = true; }, 20000);
+}
+
+function afterChange() {
+  drawn.climateActions = drawn.naps = null;
+  refresh(false);
+  loadNaps();
+  if (day === "recent") loadHistory(day);
+}
+
+/* The picture */
+
+const frame = $("frame"), marked = $("marked");
+$("marked-label").textContent = text["web.marked"];
+$("offline").textContent = text["web.offline"];
+$("empty").textContent = text["bot.no_data"];
+marked.checked = localStorage.getItem("marked") !== "0";
+
+// A new picture is loaded when the program has a new frame, and shown once loaded, so it does not flicker.
+let shown = null, loading = false, latest = null;
+function showFrame() {
+  const want = latest + (marked.checked ? ":marked" : ":plain");
+  if (!latest || want === shown || loading) return;
+  loading = true;
+  const next = new Image();
+  next.onload = () => {
+    frame.src = next.src;
+    frame.hidden = false;
+    $("empty").hidden = true;
+    shown = want;
+    loading = false;
+  };
+  next.onerror = () => { loading = false; };
+  next.src = "/frame.jpg?marked=" + (marked.checked ? 1 : 0) + "&at=" + encodeURIComponent(latest);
+}
+marked.onchange = () => {
+  localStorage.setItem("marked", marked.checked ? "1" : "0");
+  showFrame();
+};
+
+/* Now and the thermometers, every second */
+
+function drawNow(now) {
+  show($("silent"), now.silent);
+  $("dot").className = "dot " + (now.side || "");
+  $("head").textContent = now.head;
+  show($("turn"), now.turn);
+  $("turn").classList.toggle("due", now.due);
+  show($("asleep"), now.asleep);
+  const total = now.left + now.right;
+  $("balance").hidden = !now.balance;
+  if (now.balance) {
+    $("meter-left").style.width = (total ? 100 * now.left / total : 0) + "%";
+    $("meter-right").style.width = (total ? 100 * now.right / total : 0) + "%";
+    $("balance-text").textContent = now.balance;
+  }
+}
+
+$("climate-title").textContent = text["web.climate"];
+function drawClimate(climate) {
+  $("climate").hidden = !climate;
+  if (!climate) return;
+  once("tiles", climate.tiles, (tiles) => {
+    $("tiles").replaceChildren(...tiles.map((tile) => {
+      const element = document.createElement("div");
+      element.className = "tile " + (tile.off || []).join(" ") + (tile.ago ? " old" : "");
+      const name = document.createElement("div");
+      name.className = "name";
+      name.textContent = tile.name;
+      const degrees = document.createElement("div");
+      degrees.className = "degrees";
+      degrees.textContent = tile.temperature ? tile.temperature + " °C" : "-";
+      element.append(name, degrees);
+      for (const [line, className] of [[tile.details, "small"], [tile.ago, "small"], [tile.battery, "small battery"]]) {
+        if (!line) continue;
+        const div = document.createElement("div");
+        div.className = className;
+        div.textContent = line;
+        element.append(div);
+      }
+      return element;
+    }));
+  });
+  show($("alarm"), climate.status.join("\n"));
+  show($("tips"), climate.tips.join("\n"));
+  once("climateActions", [climate.alarm, climate.muted, climate.ringing], () => {
+    const actions = [];
+    if (climate.alarm && climate.ringing) actions.push(button(text["climate.btn_off"], () => press("climate:off", "climate-notice"), "primary"));
+    if (climate.alarm && climate.muted) {
+      actions.push(button(setup.unmute[0].toUpperCase() + setup.unmute.slice(1), () => press("climate:unmute", "climate-notice")));
+    } else if (climate.alarm) {
+      actions.push(button(setup.mute.label, () => press(setup.mute.data, "climate-notice")));
+    }
+    $("climate-actions").replaceChildren(...actions);
+  });
+}
+
+async function refresh(again = true) {
+  try {
+    const state = await (await fetch("/api/state", { cache: "no-store" })).json();
+    $("offline").hidden = true;
+    $("caption").textContent = state.caption;
+    latest = state.frame;
+    showFrame();
+    drawNow(state.now);
+    drawClimate(state.climate);
+  } catch {
+    $("offline").hidden = false;
+  }
+  if (again) setTimeout(refresh, 1000);
+}
+
+/* Sleep outside the crib */
+
+$("naps-title").textContent = text["web.naps"];
+$("fell-asleep").textContent = text["nap.btn.sleep"];
+$("fell-asleep").onclick = () => press("nap:sleep", "naps-notice");
+$("quick-label").textContent = text["web.naps_just"];
+$("quick").replaceChildren(...setup.quick.map((quick) => button(quick.label, () => press(quick.data, "naps-notice"))));
+$("time-label").textContent = text["web.naps_time"];
+$("from-label").textContent = text["web.from"];
+$("to-label").textContent = text["web.to"];
+$("add-button").textContent = text["web.add"];
+
+const clock = (date) => String(date.getHours()).padStart(2, "0") + ":" + String(date.getMinutes()).padStart(2, "0");
+const digits = (time) => time.replace(":", "");
+
+// "To" is now until changed by hand.
+const addTo = $("add-to");
+let toTouched = false;
+addTo.oninput = () => { toTouched = true; };
+setInterval(() => { if (!toTouched) addTo.value = clock(new Date()); }, 10000);
+addTo.value = clock(new Date());
+
+$("add-form").onsubmit = (event) => {
+  event.preventDefault();
+  const from = $("add-from").value, to = addTo.value;
+  if (!from || !to) return;
+  command("/nap " + from + "-" + to, "naps-notice");
+  $("add-from").value = "";
+  toTouched = false;
+  addTo.value = clock(new Date());
+};
+
+let editing = false;
+function editRow(item, entry) {
+  editing = true;
+  const from = document.createElement("input");
+  const to = document.createElement("input");
+  from.type = to.type = "time";
+  from.value = entry.start;
+  to.value = entry.end;
+  const form = document.createElement("div");
+  form.className = "times";
+  const fromLabel = document.createElement("span");
+  const toLabel = document.createElement("span");
+  fromLabel.textContent = text["web.from"];
+  toLabel.textContent = text["web.to"];
+  form.append(fromLabel, from, toLabel, to,
+    button(text["web.save"], () => {
+      if (!from.value || !to.value) return;
+      editing = false;
+      press("nap:span:" + entry.id + ":" + digits(from.value) + ":" + digits(to.value), "naps-notice");
+    }, "primary"),
+    button(text["web.cancel"], () => { editing = false; drawn.naps = null; loadNaps(); }));
+  item.replaceChildren(form);
+}
+
+function drawNaps(entries) {
+  const open = entries.find((entry) => entry.open);
+  $("open-nap").hidden = !open;
+  $("fell-asleep").hidden = Boolean(open);
+  if (open) {
+    $("open-nap-text").textContent = open.text;
+    $("open-nap-actions").replaceChildren(
+      button(text["nap.btn.wake"], () => press("nap:wake:" + open.id, "naps-notice"), "primary"),
+      deleteButton("nap:del:" + open.id, "naps-notice"));
+  }
+  const items = entries.filter((entry) => !entry.open).map((entry) => {
+    const item = document.createElement("li");
+    const label = document.createElement("span");
+    label.textContent = entry.text;
+    const buttons = document.createElement("div");
+    buttons.className = "buttons";
+    buttons.append(button(text["nap.btn.change"], () => editRow(item, entry)), deleteButton("nap:del:" + entry.id, "naps-notice"));
+    item.append(label, buttons);
+    return item;
+  });
+  if (!entries.length) {
+    const item = document.createElement("li");
+    item.className = "muted";
+    item.textContent = text["web.naps_empty"];
+    items.push(item);
+  }
+  $("nap-list").replaceChildren(...items);
+}
+
+async function loadNaps() {
+  if (editing) return;
+  try {
+    const naps = await (await fetch("/api/naps", { cache: "no-store" })).json();
+    once("naps", naps.entries, drawNaps);
+  } catch {}
+}
+
+/* The chart */
+
+let day = "recent";
+async function loadHistory(which) {
+  day = which;
+  $("history").classList.add("busy");
+  try {
+    const history = await (await fetch("/api/history?day=" + encodeURIComponent(which), { cache: "no-store" })).json();
+    if (which !== day) return;  // another tab was pressed meanwhile
+    $("chart").hidden = !history.image;
+    if (history.image) $("chart").src = history.image;
+    $("chart-note").textContent = history.text || "";
+    show($("sleep"), history.sleep);
+    $("tabs").replaceChildren(...(history.tabs || []).map((tab) =>
+      button(tab.label, () => loadHistory(tab.day), tab.day === day ? "active" : "")));
+  } catch {
+  } finally {
+    $("history").classList.remove("busy");
+  }
+}
+
+refresh();
+loadNaps();
+loadHistory("recent");
+setInterval(loadNaps, 20000);
+setInterval(() => { if (day === "recent") loadHistory("recent"); }, 300000);
+</script>
+</body>
+</html>

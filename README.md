@@ -119,6 +119,8 @@ Everything runs on your own computer:
   working locally;
 * Telegram is optional: if you turn it on, alert texts and statistics go through Telegram.
   Pictures only go there if you also allow `/photo` with `telegram.photos: true`.
+* the [web page](#web-page) is off by default and has no password: once it is on, anyone in your
+  home network who opens it sees the camera. It is not meant to be reachable from the internet.
 * thermometer readings stay on your computer too. The thermometers themselves give their readings
   to anyone within Bluetooth range who connects, that is how they are made.
 
@@ -287,6 +289,29 @@ Every alert can be turned off:
   then only gives a tip).
 * **A silent camera:** `camera.silent_minutes: 0`.
 * Tips, a lost thermometer and a low battery come without a sound.
+
+## Web page
+
+The program can also show a page in a browser on a computer or a phone in your home network:
+
+* the picture from the camera with what was detected, as in the preview window, updated every second;
+* where the head is and for how long, whether it is time to turn, and left versus right;
+* the thermometers, with buttons to mute the cold alarm or to turn it off while it rings;
+* sleep outside the crib: log it with a button or by the clock, change or delete it;
+* the chart of the last 24 hours or of a day, and the sleep of the last 24 hours.
+
+The sentences are the bot's own, and what is done on the page is done as in Telegram: sleep logged
+on the page is in `/naps` in the chat too. Telegram is not needed for the page.
+
+```yaml
+web:
+  port: 8080
+```
+
+Then open `http://<computer name>:8080`, for example `http://mac-mini.local:8080`; the program
+prints the address when it starts. There is no password: anyone in your home network who opens the
+page sees the camera and can press the buttons, so do not forward the port in your router. With
+`web.host: 127.0.0.1` the page opens only on the computer running the program.
 
 ## Sleep
 
@@ -511,6 +536,9 @@ name, rather than at night when the option is first used.
 | `telegram.token` | not set | Bot token from @BotFather. The `NOGGIN_TELEGRAM_TOKEN` environment variable takes precedence; if neither is set, the macOS Keychain entry `noggin-compass-telegram` is used. |
 | `telegram.chat_ids` | `[]` | Chats that get alerts and may use the bot commands. The `NOGGIN_TELEGRAM_CHAT_IDS` environment variable (comma-separated) takes precedence. |
 | `telegram.photos` | `false` | Allow `/photo` and `/marked`: a picture from the camera, plain or with the detected points. Off by default because the pictures go through Telegram. |
+| **web** | | |
+| `web.port` | `0` (off) | Port of the [web page](#web-page), e.g. `8080`. There is no password: anyone in your home network who opens it sees the camera. |
+| `web.host` | every network | The address the page listens on. `127.0.0.1`: only the computer running the program. |
 | **motion** | | |
 | `motion.width` | `320` | The frame is shrunk to this width before two frames are compared. Smaller hides more video noise and more of the small movements, larger shows more of both. Like the other `motion` settings, a new value only applies from then on: the measured movement is stored with each frame. |
 | `motion.pixel_threshold` | `12` | How much the brightness of a pixel (0-255) has to change to count as movement. Raise it if a baby lying still gives movement in a noisy night picture, lower it if real movement is missed. The share of moved pixels of each snapshot is in the `motion` field of `analysis.jsonl`. |

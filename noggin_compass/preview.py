@@ -3,7 +3,8 @@ the program made of them, and lines in the corner (asleep or not, the thermomete
 small in the frame, so it is also shown enlarged in the corner.
 
 Every picture the program shows comes from `picture`: the preview window, /marked in Telegram,
-`noggin-compass draw` and the README picture. Nothing else calls `draw`, so they cannot differ."""
+the web page, `noggin-compass draw` and the README picture. Nothing else calls `draw`, so they
+cannot differ."""
 
 from __future__ import annotations
 

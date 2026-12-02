@@ -200,6 +200,24 @@ class Outbox:
             log.exception(t("notify.failed"))
 
 
+def command_name(text: str) -> str:
+    """"/nap 14:10" -> "/nap"; "/now@some_bot" -> "/now"."""
+    return text.strip().split()[0].split("@")[0].lower() if text.strip() else ""
+
+
+def photo_caption(frame: Frame) -> str:
+    score = f"{frame.estimate.score:+.2f}" if frame.estimate.score is not None else "-"
+    return t("bot.photo_caption", time=f"{frame.time:%H:%M:%S}", side=side_label(frame.estimate.side), score=score)
+
+
+def camera_photo(frame: Frame, cfg: Config, marked: bool) -> Photo | None:
+    """The frame as /photo (plain) or /marked (with what was detected) sends it, and as the web
+    page shows it. None if it could not be encoded."""
+    image = picture(frame, cfg) if marked else frame.image
+    ok, jpeg = cv2.imencode(".jpg", fit(image, 1600), [cv2.IMWRITE_JPEG_QUALITY, 85])
+    return Photo(jpeg.tobytes(), photo_caption(frame)) if ok else None
+
+
 def format_alert(alert: Alert, window_hours: float) -> str:
     if alert.reason == "stint":
         return t(
@@ -232,6 +250,25 @@ class Status:
     asleep: str | None = None
 
 
+@dataclass
+class Now:
+    """What /now says, sentence by sentence, so that the web page lays out the same sentences."""
+
+    side: Side | None = None  # None before the first frame
+    head: str = ""  # where the head is, or that there is no data yet
+    silent: str | None = None  # the camera has sent nothing for a while
+    balance: str | None = None  # left and right over alerts.window_hours...
+    left: float = 0.0  # ...in seconds
+    right: float = 0.0
+    turn: str | None = None  # time to turn, or no need yet
+    due: bool = False
+    asleep: str | None = None  # asleep in the crib or outside it, or not asleep
+    climate: list[str] = field(default_factory=list)
+
+    def lines(self) -> list[str]:
+        return [line for line in (self.silent, self.head, self.balance, self.turn, self.asleep) if line] + self.climate
+
+
 def segments(samples: list, cfg: Config) -> list[Segment]:
     tracking = cfg.tracking
     return segments_from(samples, cfg.head.center_threshold, tracking.confirm_seconds, tracking.gap_seconds)
@@ -256,6 +293,9 @@ class Notifier:
                          + (PHOTO_COMMANDS if cfg.telegram.photos else ()))
         self._camera_silent = False
         self._camera_lock = threading.Lock()
+        # Commands and buttons come from the bot's thread and from the web page's threads; one at
+        # a time, as matplotlib does not promise to draw two charts at once safely.
+        self._answering = threading.Lock()
         self._stopped = threading.Event()
         self._started = self.clock()
         token, chat_ids = resolve_credentials(cfg.telegram.token, cfg.telegram.chat_ids) if live else (None, [])
@@ -316,6 +356,10 @@ class Notifier:
         self.outbox.put(mac_notification, text)
 
     def press(self, data: str) -> str | Reply | Photo | None:
+        with self._answering:
+            return self._press(data)
+
+    def _press(self, data: str) -> str | Reply | Photo | None:
         if data.startswith("climate:"):
             return None if self.climate is None else self.climate.press(data)
         if data.startswith("chart:"):
@@ -350,7 +394,11 @@ class Notifier:
         self.send(text)
 
     def handle_command(self, text: str) -> str | Photo | Reply:
-        command = text.strip().split()[0].split("@")[0].lower() if text.strip() else ""
+        with self._answering:
+            return self._command(text)
+
+    def _command(self, text: str) -> str | Photo | Reply:
+        command = command_name(text)
         if command == "/now":
             return self.now_text()
         if command == "/stats":
@@ -391,15 +439,8 @@ class Notifier:
         if not self.cfg.telegram.photos:
             return t("bot.photos_off")
         frame = self.frame
-        if frame is None:
-            return t("bot.no_data")
-        image = picture(frame, self.cfg) if marked else frame.image
-        ok, jpeg = cv2.imencode(".jpg", fit(image, 1600), [cv2.IMWRITE_JPEG_QUALITY, 85])
-        if not ok:
-            return t("bot.no_data")
-        score = f"{frame.estimate.score:+.2f}" if frame.estimate.score is not None else "-"
-        caption = t("bot.photo_caption", time=f"{frame.time:%H:%M:%S}", side=side_label(frame.estimate.side), score=score)
-        return Photo(jpeg.tobytes(), caption)
+        photo = None if frame is None else camera_photo(frame, self.cfg, marked)
+        return t("bot.no_data") if photo is None else photo
 
     def _window(self, since: datetime, until: datetime):
         """Head summary (None without data), the sleeps that overlap [since, until) (whole;
@@ -463,36 +504,50 @@ class Notifier:
         named = [(label.get(n, f"{d:%d.%m}"), f"chart:{d.isoformat()}") for n, d in enumerate(days)]
         return [[(t("chart.btn.recent", window=window_text()), "chart:recent"), *named[:2]], named[2:]]
 
-    def now_text(self) -> str:
+    def now(self) -> Now:
         status = self.status
         # Asleep outside the crib: what the camera says about sleep in the crib does not apply.
         nap = self.naps.current_line()
         if status.current is None:
-            return "\n".join([t("bot.no_data")] + ([nap] if nap else []))
-        lines = []
+            return Now(head=t("bot.no_data"), asleep=nap)
+        now = Now(side=status.current.side)
         if self.clock() - status.time > CAMERA_SILENT:
-            lines.append(t("bot.camera_silent", time=f"{status.time:%H:%M}"))
+            now.silent = t("bot.camera_silent", time=f"{status.time:%H:%M}")
         side = status.current.side
         if side in (Side.LEFT, Side.RIGHT):
-            lines.append(t("bot.now_side", side=side_label(side), duration=fmt_duration(status.stint)))
+            now.head = t("bot.now_side", side=side_label(side), duration=fmt_duration(status.stint))
         else:
-            lines.append(t(f"bot.now_{side.value}"))
+            now.head = t(f"bot.now_{side.value}")
         if status.totals:
-            lines.append(
-                t(
-                    "bot.now_balance",
-                    hours=f"{self.cfg.alerts.window_hours:g}",
-                    left=fmt_duration(status.totals.get(Side.LEFT, 0)),
-                    right=fmt_duration(status.totals.get(Side.RIGHT, 0)),
-                )
+            now.left = status.totals.get(Side.LEFT, 0)
+            now.right = status.totals.get(Side.RIGHT, 0)
+            now.balance = t(
+                "bot.now_balance",
+                hours=f"{self.cfg.alerts.window_hours:g}",
+                left=fmt_duration(now.left),
+                right=fmt_duration(now.right),
             )
         if status.due is not None:
-            lines.append(t("bot.turn", turn=side_label(status.due.turn_to)))
+            now.turn, now.due = t("bot.turn", turn=side_label(status.due.turn_to)), True
         elif side in (Side.LEFT, Side.RIGHT):
-            lines.append(t("bot.ok"))
-        if nap or status.asleep:
-            lines.append(nap or status.asleep)
-        return "\n".join(lines + self.climate_lines())
+            now.turn = t("bot.ok")
+        now.asleep = nap or status.asleep
+        now.climate = self.climate_lines()
+        return now
+
+    def now_text(self) -> str:
+        return "\n".join(self.now().lines())
+
+    def climate_readings(self) -> dict:
+        """The alarm's own readings while the program runs, the ones the picture shows too;
+        without a run, what it saved."""
+        if self.climate is not None:
+            return self.climate.readings()
+        storage = Storage(self.cfg.storage.db_path)
+        try:
+            return storage.latest_climate()
+        finally:
+            storage.close()
 
     def climate_lines(self) -> list[str]:
         """Readings with the battery, the alarm if there is one, and what to do about the heat or
@@ -500,14 +555,7 @@ class Notifier:
         thermometers = self.cfg.thermometers
         if not thermometers.devices:
             return []
-        if self.climate is not None:
-            readings = self.climate.readings()
-        else:  # no run going on: what it saved
-            storage = Storage(self.cfg.storage.db_path)
-            try:
-                readings = storage.latest_climate()
-            finally:
-                storage.close()
+        readings = self.climate_readings()
         now = self.clock()
         lines = climate_lines(thermometers.devices, readings, now, thermometers.every_minutes,
                               thermometers.low_battery_volts, battery=True)

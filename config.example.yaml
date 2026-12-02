@@ -85,6 +85,14 @@ telegram:
   # Off by default: the pictures go through Telegram.
   photos: false
 
+web:
+  # A page with the live picture, where the head is, the thermometers, sleep outside the crib and
+  # the chart, for a browser at home: http://<this computer>:<port>, e.g. http://mac-mini.local:8080.
+  # There is no password: anyone in your home network who opens it sees the camera. Never open
+  # the port to the internet.
+  port: 0                   # e.g. 8080; 0: off
+  host:                     # empty: every network of this computer; 127.0.0.1: this computer only
+
 motion:
   # How movement between two frames is measured; sleep is told from it.
   width: 320                # the frame is shrunk to this width before two frames are compared

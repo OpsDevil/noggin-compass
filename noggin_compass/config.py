@@ -150,6 +150,17 @@ class TelegramConfig:
 
 
 @dataclass
+class WebConfig:
+    # A page with the live picture, where the head is, the thermometers, sleep outside the crib
+    # and the chart, for a browser in the home network: http://<this computer>:<port>. There is
+    # no password, so anyone who can reach the port sees the camera; never open it to the
+    # internet. 0 turns the page off.
+    port: int = 0
+    # The address to listen on. Empty: every network of this computer; 127.0.0.1: this computer only.
+    host: str | None = None
+
+
+@dataclass
 class MotionConfig:
     # Width the frame is shrunk to before two frames are compared. Movement of arms and legs is
     # still visible, while video noise and compression artifacts mostly average out.
@@ -292,6 +303,7 @@ class Config:
     tracking: TrackingConfig = field(default_factory=TrackingConfig)
     alerts: AlertsConfig = field(default_factory=AlertsConfig)
     telegram: TelegramConfig = field(default_factory=TelegramConfig)
+    web: WebConfig = field(default_factory=WebConfig)
     motion: MotionConfig = field(default_factory=MotionConfig)
     sleep: SleepConfig = field(default_factory=SleepConfig)
     storage: StorageConfig = field(default_factory=StorageConfig)
@@ -369,6 +381,8 @@ def _check(cfg: Config) -> None:
     roi = cfg.camera.roi
     if roi is not None and not (len(roi) == 4 and 0 <= roi[0] < roi[2] <= 1 and 0 <= roi[1] < roi[3] <= 1):
         raise ValueError(t("err.roi"))
+    if not 0 <= cfg.web.port <= 65535:
+        raise ValueError(t("err.web_port"))
     if cfg.head.fallback_head_direction not in ("up", "down", "left", "right"):
         raise ValueError(t("err.fallback_direction"))
     from .report import parse_day_start  # the one parser of it, so what passes here works there

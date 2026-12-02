@@ -65,6 +65,11 @@ def parse_span(text: str, now: datetime) -> tuple[datetime, datetime] | None:
     return (start, end) if end > start else None
 
 
+def _hhmm(number: int) -> str:
+    """1410 -> "14:10", as times come in the data of the web page's buttons."""
+    return f"{number // 100}:{number % 100:02d}"
+
+
 def _label(minutes: int) -> str:
     hours, rest = divmod(minutes, 60)
     if not hours:
@@ -158,6 +163,28 @@ class NapBook:
         finally:
             storage.close()
 
+    def quick_buttons(self) -> list[tuple[str, str]]:
+        """The "slept this long, woke up just now" buttons of /nap, in one row."""
+        return [button for row in self._durations("nap:add") for button in row]
+
+    def entries(self) -> list[dict]:
+        """The latest naps for the web page, worded as in /naps."""
+        storage = self._storage()
+        try:
+            naps = storage.naps(limit=SHOWN)
+        finally:
+            storage.close()
+        return [
+            {
+                "id": nap_id,
+                "text": self._open_text(start) if end is None else self._describe(start, end),
+                "open": end is None,
+                "start": f"{start:%H:%M}",
+                "end": None if end is None else f"{end:%H:%M}",
+            }
+            for nap_id, start, end in naps
+        ]
+
     def list(self) -> Reply:
         storage = self._storage()
         try:
@@ -217,6 +244,14 @@ class NapBook:
                     t("nap.ask_again", entry=self._describe(start, end)),
                     self._durations(f"nap:set:{nap_id}") + [[(t("nap.btn.back"), f"nap:show:{nap_id}")]],
                 )
+            if action == "span" and len(numbers) == 3:
+                # The new times are on the nap's own day, not on the latest day they fit.
+                day_end = end.replace(hour=23, minute=59)
+                span = parse_span(f"{_hhmm(numbers[1])}-{_hhmm(numbers[2])}", min(self.clock(), day_end))
+                if span is None:
+                    return Reply(t("nap.bad_span"))
+                storage.update_nap(nap_id, *span)
+                return self._saved(storage, "nap.changed", nap_id, *span)
             if action == "set" and len(numbers) == 2:
                 # The end stays: it is when the parent said the baby woke up.
                 start = end - timedelta(minutes=numbers[1])

@@ -158,6 +158,12 @@ def run(cfg: Config, args: argparse.Namespace) -> None:
     motion_meter = MotionMeter(cfg.motion)
     monitor = monitor_from_config(cfg)
     notifier.start()
+    page = None
+    if cfg.web.port:
+        from .web import WebPage
+
+        page = WebPage(notifier, cfg.web.host, cfg.web.port)
+        page.start()
     if thermometers is not None:
         thermometers.start()
         siren.start()
@@ -227,6 +233,8 @@ def run(cfg: Config, args: argparse.Namespace) -> None:
             siren.stop()
         if thermometers is not None:
             thermometers.stop()
+        if page is not None:
+            page.stop()
         notifier.stop()
         storage.close()
         source.close()

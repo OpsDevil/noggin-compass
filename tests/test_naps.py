@@ -181,3 +181,14 @@ def test_warns_about_overlaps(book):
         "Пересекается с другой записью: 11:30-11:40. Это время посчитано один раз."
     )
     assert book.command("13:00-13:30").text == "Записан сон вне кроватки: 13:00-13:30, 30 мин."
+
+
+
+def test_changed_times_stay_on_the_naps_own_day(book):
+    nap = book.command("13:00-14:00")
+    nap_id = int(nap.buttons[0][0][1].split(":")[2])
+    book.clock_value["now"] = NOW + timedelta(days=3)
+    changed = book.press(f"nap:span:{nap_id}:1250:1415")
+    assert stored(book) == [(datetime(2026, 11, 5, 12, 50), datetime(2026, 11, 5, 14, 15))]
+    assert changed.text == "Исправлено: 05.11 12:50-14:15, 1 ч 25 мин."
+    assert book.press(f"nap:span:{nap_id}:1250:1250").text == "Проверьте время: сон должен длиться хотя бы минуту."

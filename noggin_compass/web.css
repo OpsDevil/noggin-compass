@@ -1,0 +1,514 @@
+/* Dark and dim: the page is looked at in a bedroom at night. The colours of the sides are the
+   chart's, a little lighter for a dark background. */
+:root {
+  color-scheme: dark;
+  --night: #0f131a;
+  --panel: #161b24;
+  --raised: #1f2531;
+  --edge: #2a3140;
+  --text: #ebe7df;
+  --dim: #959cab;
+  --faint: #5e6576;
+  --moon: #e6ebff;
+  --left: #5b9bf0;
+  --right: #f08a5d;
+  --center: #3cc493;
+  --unknown: #a19f9a;
+  --asleep: #7d7aa6;
+  --outside: #b394e6;
+  --overlap: #9887c6;
+  --turn: #f3c26a;
+  --alarm: #ff7a6b;
+  --cold: #7fb8ff;
+  /* The timeline: the ground of its rows, hour lines, movement, frames, thermometer lines */
+  --ground: #1c222d;
+  --grid: #262d3a;
+  --midnight: #4a5470;
+  --still: #4f5873;
+  --restless: #cdb98a;
+  --frames: #46506a;
+  --hatch: #333b4c;
+  --glow: rgba(230, 235, 255, 0.09);
+  --line-1: #e9dcc4;
+  --line-2: #8fa2c8;
+  --line-3: #a8c79a;
+  --round: ui-rounded, "SF Pro Rounded", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --radius: 14px;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--night);
+  color: var(--text);
+  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+button, input { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--dim); outline-offset: 2px; }
+
+/* Layout: the picture and the timeline on the left, what is now on the right. On a phone one
+   column: picture, now, timeline, then the rest. */
+.app {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  gap: 18px;
+  max-width: 1680px;
+  margin: 0 auto;
+  padding: 18px;
+  align-items: start;
+}
+.col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+@media (max-width: 1080px) {
+  .app {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+    padding: 0 env(safe-area-inset-right) 24px env(safe-area-inset-left);
+  }
+  .col { display: contents; }
+  #viewer-block { order: 1; }
+  #status { order: 2; }
+  #player { order: 3; }
+  #balance { order: 4; }
+  #climate { order: 5; }
+  #naps { order: 6; }
+  #review { order: 7; }
+  .app > .col > section:not(#viewer-block) { margin: 0 10px; }
+}
+
+section.block {
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+  min-width: 0;
+}
+h2 {
+  margin: 0 0 10px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--dim);
+}
+.dim { color: var(--dim); }
+.small { font-size: 13px; }
+.notice { margin-top: 10px; font-size: 14px; white-space: pre-wrap; color: var(--text); }
+
+button {
+  background: var(--raised);
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  padding: 7px 12px;
+  min-height: 38px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+button:hover { border-color: #3d4659; }
+button:active { transform: translateY(1px); }
+button.primary { background: #26324a; border-color: #3a4c70; }
+button.sure { border-color: var(--alarm); color: var(--alarm); }
+button:disabled { opacity: 0.45; cursor: default; transform: none; }
+input[type=time], input[type=date] {
+  background: var(--raised);
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  padding: 6px 8px;
+  min-height: 38px;
+}
+
+/* The picture */
+#viewer-block { position: relative; }
+.viewer {
+  position: relative;
+  touch-action: pan-y;
+  touch-action: pan-y pinch-zoom; /* where it is known; else the line above */
+  aspect-ratio: 16 / 9; /* until the first picture gives its own */
+  max-height: calc(100vh - 290px);
+  min-height: 160px;
+  margin: 0 auto;
+  background: #000;
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.viewer img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+/* No frame for the moment: the picture of another moment is not left showing under the words. */
+.viewer .empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 4px;
+  padding: 16px;
+  text-align: center;
+  color: var(--dim);
+  background: #07090d;
+}
+.viewer.past { box-shadow: inset 0 0 0 3px var(--moon); }
+/* The camera is silent or the program does not answer: the last picture must not pass for live. */
+.viewer.stale img { filter: grayscale(1) brightness(0.6); }
+
+/* Under the picture, so nothing covers the baby or the marked picture's own words: whether it is
+   live or when it was, the way back to live, the caption, the detected points. */
+.picture-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-top: 8px;
+  min-height: 34px;
+}
+.badge {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 11px 4px 9px;
+  border-radius: 999px;
+  background: var(--raised);
+  font-size: 14px;
+  white-space: nowrap;
+}
+.badge .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--center); box-shadow: 0 0 0 3px rgba(60, 196, 147, 0.22); }
+.badge:not(.past):not(.stale) .dot { animation: breathe 4s ease-in-out infinite; }
+@keyframes breathe { 50% { opacity: 0.35; } }
+.badge .clock { color: var(--dim); }
+.badge.past { background: var(--moon); color: var(--night); }
+.badge.past .dot { background: var(--night); box-shadow: none; border-radius: 2px; }
+.badge.stale .dot { background: var(--alarm); box-shadow: 0 0 0 3px rgba(255, 122, 107, 0.22); }
+.badge strong { font-family: var(--round); font-weight: 700; }
+button.live {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  padding: 4px 13px;
+  border-radius: 999px;
+  font-weight: 600;
+}
+button.live .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--center); }
+.caption {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dim);
+  font-size: 13px;
+}
+.points {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-left: auto;
+  font-size: 14px;
+  color: var(--dim);
+  cursor: pointer;
+  user-select: none;
+}
+.points input { margin: 0; accent-color: var(--dim); }
+@media (max-width: 1080px) {
+  .viewer { border-radius: 0; max-height: none; }
+  .picture-bar { margin: 8px 12px 0; }
+  .caption { order: 5; flex-basis: 100%; }
+}
+
+/* What needs doing: the cold alarm, a silent camera, no connection. Fixed at the bottom, by the
+   thumb on a phone: nothing on the page moves when it comes or goes, and the picture stays seen.
+   The page ends that much lower, so it covers nothing for good. */
+.banner {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  padding: 12px 18px calc(12px + env(safe-area-inset-bottom));
+  white-space: pre-wrap;
+  font-size: 15px;
+  border-top: 1px solid var(--banner-edge);
+  box-shadow: 0 -10px 28px rgba(0, 0, 0, 0.5);
+}
+.app { padding-bottom: calc(18px + var(--banner, 0px)); }
+.banner .actions { margin-top: 0; }
+.banner.alarm { background: #3b1614; color: #ffd9d3; --banner-edge: var(--alarm); }
+.banner.alarm button.primary { background: var(--alarm); border-color: var(--alarm); color: #2a0d0a; font-weight: 650; }
+.banner.warn { background: #33270f; color: #f6dfae; --banner-edge: #6b5426; }
+.banner.offline { background: #2a2d35; color: var(--text); --banner-edge: var(--edge); }
+@media (max-width: 1080px) {
+  .banner {
+    padding: 10px max(12px, env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  }
+  .app { padding-bottom: calc(24px + var(--banner, 0px)); }
+}
+
+/* Now. Its tag says it is the present, and lights up while the picture is from the past. */
+#status { position: relative; }
+.now-tag {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  padding: 1px 9px;
+  border: 1px solid var(--edge);
+  border-radius: 999px;
+  color: var(--dim);
+  font-size: 12.5px;
+}
+body.in-past .now-tag { background: var(--moon); border-color: var(--moon); color: var(--night); font-weight: 600; }
+.side { display: flex; align-items: center; gap: 14px; padding-right: 72px; }
+.side .mark {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--side);
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--side) 18%, transparent);
+}
+.side .word { font-family: var(--round); font-size: 32px; font-weight: 700; line-height: 1.05; color: var(--side); }
+.side .for { margin-top: 3px; color: var(--dim); font-size: 15px; }
+.side .sentence { font-size: 17px; }
+.side { --side: var(--unknown); }
+.side.left { --side: var(--left); }
+.side.right { --side: var(--right); }
+.side.center { --side: var(--center); }
+.side.absent .mark { background: transparent; box-shadow: inset 0 0 0 2px var(--faint); }
+.side.unknown .mark { background: transparent; box-shadow: inset 0 0 0 2px var(--unknown); }
+.side.absent .word { color: var(--dim); }
+.turn { margin-top: 12px; color: var(--dim); }
+.turn.due {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--turn);
+  color: #1d1606;
+  font-weight: 650;
+  font-size: 17px;
+}
+.asleep { margin-top: 8px; }
+.meter { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--raised); }
+.meter .left { background: var(--left); }
+.meter .right { background: var(--right); }
+.balance .small { margin-top: 6px; }
+
+/* Thermometers */
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+.tile { padding: 10px 12px; border-radius: 12px; background: var(--raised); border: 1px solid var(--edge); }
+.tile .name { color: var(--dim); font-size: 13px; }
+.tile .degrees { font-family: var(--round); font-size: 28px; font-weight: 650; line-height: 1.2; }
+.tile .small { color: var(--dim); }
+/* Only cold has a colour of its own: the sides' colours mean the sides only, and the tips say
+   what else is off. */
+.tile.cold { border-color: var(--cold); }
+.tile.cold .degrees { color: var(--cold); }
+.tile.old .degrees { color: var(--dim); }
+.alarm { margin-top: 10px; color: var(--alarm); white-space: pre-wrap; }
+.tips { margin-top: 10px; color: var(--dim); font-size: 13px; white-space: pre-wrap; }
+.actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+
+/* Sleep outside the crib */
+.open-nap { padding: 11px 12px; border-radius: 12px; background: #241f38; border: 1px solid #3d3460; }
+.open-nap .actions { margin-top: 8px; }
+#fell-asleep { width: 100%; }
+details.add { margin-top: 10px; }
+details.add summary { cursor: pointer; color: var(--dim); padding: 6px 0; list-style-position: inside; }
+.label { margin: 10px 0 6px; color: var(--dim); font-size: 13px; }
+.chips { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.chips button { padding: 6px 4px; }
+.times { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.times span { color: var(--dim); }
+.list { margin: 12px 0 0; padding: 0; list-style: none; }
+.list li { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; justify-content: space-between; padding: 8px 0; border-top: 1px solid var(--edge); }
+.list li > span { flex: 1 1 150px; }
+.list .buttons { display: flex; gap: 6px; }
+.list button { min-height: 32px; padding: 4px 10px; font-size: 14px; }
+/* A logged nap's text finds it on the timeline. */
+.list button.find {
+  flex: 1 1 150px;
+  min-height: 32px;
+  padding: 4px 0;
+  background: transparent;
+  border-color: transparent;
+  text-align: left;
+  font-size: inherit;
+}
+.list button.find:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+/* Going back: the buttons over the timeline */
+.transport { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 10px; }
+button.icon { width: 42px; padding: 0; display: grid; place-items: center; }
+button.icon svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+button.icon svg .solid { fill: currentColor; stroke-width: 1.2; }
+button.play { width: 50px; }
+button.play.on { background: var(--moon); border-color: var(--moon); color: var(--night); }
+button.speed { min-width: 54px; font-family: var(--round); font-weight: 650; color: var(--dim); }
+
+/* The timeline: rows drawn on a canvas, the moon-white line of the frame shown over it */
+.timeline {
+  position: relative;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: crosshair;
+}
+.timeline canvas { display: block; width: 100%; }
+.timeline.busy canvas { opacity: 0.55; transition: opacity 0.2s 0.15s; }
+.names { position: absolute; left: 0; top: 0; width: 96px; pointer-events: none; }
+.names .name {
+  position: absolute;
+  left: 0;
+  transform: translateY(-50%);
+  color: var(--dim);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.hover {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  margin-left: -0.5px;
+  background: rgba(235, 231, 223, 0.45);
+  pointer-events: none;
+}
+.playhead {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--moon);
+  pointer-events: none;
+}
+.playhead span {
+  position: absolute;
+  bottom: -2px;
+  left: 1px;
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: var(--moon);
+  color: var(--night);
+  font-family: var(--round);
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+/* Room for three lines, the legend's, so nothing below moves when a moment is picked. */
+.readout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  align-content: flex-start;
+  gap: 4px 14px;
+  min-height: 70px;
+  margin-top: 8px;
+  font-size: 14px;
+}
+.readout .time { font-family: var(--round); font-weight: 650; }
+.readout .key { color: var(--dim); }
+.readout .line { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.readout .item { display: inline-flex; align-items: center; gap: 6px; white-space: pre-wrap; }
+.readout .hint { color: var(--dim); }
+.swatch { flex: none; display: inline-block; width: 10px; height: 10px; border-radius: 3px; }
+.swatch.hollow { background: transparent; box-shadow: inset 0 0 0 1.5px var(--faint); }
+
+/* The range under the timeline */
+.ranges { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.tabs { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; flex: 1 1 auto; min-width: 0; padding: 4px; margin: -4px; }
+.tabs::-webkit-scrollbar { display: none; }
+.tabs button { flex: none; min-height: 34px; padding: 4px 11px; font-size: 14px; color: var(--dim); }
+.tabs button.active { background: #2a3550; border-color: #44557d; color: var(--text); }
+#pick-day { min-height: 34px; color: var(--dim); }
+.zoom { display: flex; gap: 6px; }
+.zoom button.icon { width: 38px; min-height: 34px; }
+.ranges button.speed { min-height: 34px; }
+.keys { display: none; margin: 10px 0 0; color: var(--dim); font-size: 12.5px; }
+@media (hover: hover) and (pointer: fine) and (min-width: 601px) {
+  .keys { display: block; }
+}
+
+/* In the past the page wears the moon colour where it says so */
+body.in-past #player { border-color: #3b4560; }
+
+/* What the range adds up to */
+.review { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 22px; }
+.shares { display: flex; height: 10px; border-radius: 5px; overflow: hidden; margin-bottom: 10px; background: var(--raised); }
+.shares i { display: block; flex-basis: 0; min-width: 2px; }
+.legend { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+.legend li { display: flex; align-items: center; gap: 8px; }
+.days-title { margin-top: 18px; }
+/* One grid for all the days, so the bars of every row start and end in the same place, and the
+   amounts' columns are as wide as the longest amount. */
+.days { display: grid; grid-template-columns: max-content minmax(0, 1fr) auto minmax(0, 1fr) max-content; gap: 4px 8px; }
+button.day {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: 6.2em minmax(0, 1fr) auto minmax(0, 1fr) 6.2em;
+  grid-template-columns: subgrid;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 30px;
+  padding: 3px 6px;
+  background: transparent;
+  border-color: transparent;
+  font-size: 13px;
+  text-align: left;
+}
+button.day:hover { background: var(--raised); }
+button.day.active { background: var(--raised); border-color: var(--edge); }
+button.day .label { font-family: var(--round); color: var(--text); min-width: 3.2em; text-align: center; }
+button.day .amount { color: var(--dim); white-space: nowrap; }
+button.day .amount:first-child { text-align: right; }
+.bar { display: flex; height: 9px; }
+.bar.left { justify-content: flex-end; }
+.bar i { display: block; height: 100%; border-radius: 3px; }
+.bar.left i { background: var(--left); }
+.bar.right i { background: var(--right); }
+#sleep-total { margin-bottom: 8px; }
+.sleeps { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; }
+.sleeps button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 8px;
+  background: transparent;
+  border-color: transparent;
+  text-align: left;
+  white-space: pre-wrap;
+  font-variant-numeric: tabular-nums;
+}
+.sleeps button:hover, .sleeps button:focus-visible { background: var(--raised); }
+
+@media (max-width: 1080px) {
+  .review { grid-template-columns: minmax(0, 1fr); }
+}
+/* A phone: the picture, the buttons and the timeline on one screen. The caption is left out
+   there: the time and the side are in the badge and under the timeline. The readout keeps room
+   for its lines, so nothing below it moves when a moment is picked. */
+@media (max-width: 600px) {
+  section.block { padding: 12px; }
+  .caption { display: none; }
+  .readout { min-height: 92px; }
+  .transport { flex-wrap: nowrap; gap: 3px; }
+  button.icon { width: 40px; }
+  button.play { width: 44px; }
+  button.live { gap: 6px; padding: 4px 10px; }
+  .zoom button.icon { width: 42px; }
+  .side .word { font-size: 28px; }
+}
+/* A finger: targets it can hit. */
+@media (pointer: coarse) {
+  button { min-height: 44px; }
+  .tabs button, #pick-day, .zoom button.icon, .ranges button.speed { min-height: 42px; }
+  .list button, .list button.find, .sleeps button, button.day { min-height: 40px; }
+  .points { min-height: 44px; }
+  details.add summary { padding: 11px 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+}

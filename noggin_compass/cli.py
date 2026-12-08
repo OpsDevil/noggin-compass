@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import logging
 import time
 from datetime import date, datetime, timedelta
@@ -14,7 +13,7 @@ import cv2
 import numpy as np
 
 from .chart import day_label, render_chart
-from .config import Config, DetectorConfig, language_of, load_config, load_dotenv
+from .config import Config, language_of, load_config, load_dotenv
 from .head import HeadEstimate, Side, estimate_head, side_label
 from .i18n import LANGUAGES, set_language, t
 from .motion import MotionMeter
@@ -24,6 +23,7 @@ from .pose import Person, PoseDetector
 from .preview import Frame, corner_notes, fit, picture
 from .report import build_report, day_bounds, day_of, fmt_duration, parse_day_start, render
 from .sleep import SLEEP_LOOKBACK, render_sleep, sleep_days, sleep_line
+from .snapshots import frame_of, read_record, save_snapshot
 from .source import is_file_source, open_source, preprocess
 from .storage import Storage
 from .thermometer import ThermometerPoller, menu
@@ -71,50 +71,6 @@ def analyze(
         person.xy, person.conf, cfg.head, min_conf=cfg.detector.min_keypoint_conf, body_up=person.up
     )
     return estimate, person
-
-
-def save_snapshot(
-    shot: Frame,
-    root: str,
-    detector: DetectorConfig,
-    motion: float | None = None,
-    presence: float | None = None,
-) -> None:
-    """Save the clean frame (to review it or fine-tune the model later) and a line in
-    analysis.jsonl with everything that was detected and the corner notes. The jsonl is enough to
-    recompute stats and tune settings without running the model again, and `draw` makes the same
-    picture as the preview from it when someone wants to look, so a drawn copy is not kept."""
-    ts, estimate, person = shot.time, shot.estimate, shot.person
-    folder = Path(root) / f"{ts:%Y-%m-%d}"
-    folder.mkdir(parents=True, exist_ok=True)
-    score = f"{estimate.score:+.2f}" if estimate.score is not None else "na"
-    name = f"{ts:%H%M%S}_{estimate.side.value}_{score}"
-    cv2.imwrite(str(folder / f"{name}.jpg"), shot.image)
-    record = {
-        "time": ts.isoformat(timespec="seconds"),
-        "file": f"{name}.jpg",
-        "side": estimate.side.value,
-        "score": None if estimate.score is None else round(estimate.score, 3),
-        "method": estimate.code,
-        # Direction from the shoulders to the top of the head, for drawing the snapshot later.
-        "axis": None if estimate.axis is None else [round(float(v), 3) for v in estimate.axis],
-        "motion": None if motion is None else round(motion, 4),
-        # How sure the presence check was that the baby is in the crib, to tune presence.threshold.
-        "presence": None if presence is None else round(presence, 3),
-        "model": detector.model,
-        "imgsz": detector.imgsz,
-        "upright": detector.upright,
-        # Coordinates are in pixels of the saved frame, which is already cropped to camera.roi.
-        "box": None if person is None else [round(float(v), 1) for v in person.box],
-        "keypoints": None if person is None else [
-            [round(float(x), 1), round(float(y), 1), round(float(c), 3)]
-            for (x, y), c in zip(person.xy, person.conf)
-        ],
-        # The lines in the picture's corner then: asleep or not, the thermometers.
-        "notes": shot.notes,
-    }
-    with open(folder / "analysis.jsonl", "a", encoding="utf-8") as out:
-        out.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
 def run(cfg: Config, args: argparse.Namespace) -> None:
@@ -287,35 +243,10 @@ def load_snapshot(path: Path, cfg: Config) -> Frame:
     frame = cv2.imread(str(path))
     if frame is None:
         raise SystemExit(t("cli.draw.unreadable", path=path))
-    record = None
-    analysis = path.parent / "analysis.jsonl"
-    if analysis.exists():
-        with open(analysis, encoding="utf-8") as lines:
-            for line in lines:
-                try:
-                    found = json.loads(line)
-                except json.JSONDecodeError:  # a line cut short when the program was stopped
-                    continue
-                if found.get("file") == path.name:
-                    record = found  # the last one: a restart within the same second wrote the file again
+    record = read_record(path)
     if record is None:
         raise SystemExit(t("cli.draw.no_record", path=path))
-    method, _, axis_source = record["method"].partition("/")
-    estimate = HeadEstimate(Side(record["side"]), record["score"], method, axis_source)
-    shot = Frame(frame, None, estimate, datetime.fromisoformat(record["time"]), record.get("notes") or [])
-    if not record["keypoints"]:
-        return shot
-    points = np.array(record["keypoints"], dtype=float)
-    shot.person = Person(np.array(record["box"], dtype=float), 0.0, points[:, :2], points[:, 2])
-    if record.get("axis"):
-        estimate.axis = tuple(record["axis"])
-        return shot
-    # Snapshots saved before the axis was stored: recompute it. Without the first pass axis, on a
-    # frame without shoulders the arrow follows head.fallback_head_direction.
-    estimate.axis = estimate_head(
-        shot.person.xy, shot.person.conf, cfg.head, min_conf=cfg.detector.min_keypoint_conf
-    ).axis
-    return shot
+    return frame_of(frame, record, cfg)
 
 
 def draw_snapshots(cfg: Config, args: argparse.Namespace) -> None:

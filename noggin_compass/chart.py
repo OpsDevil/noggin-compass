@@ -59,6 +59,20 @@ def day_label(day: date, day_start: time) -> str:
     return f"{day:%d}-{following:%d.%m}" if day.month == following.month else f"{day:%d.%m}-{following:%d.%m}"
 
 
+def bar(day: DaySummary) -> list[tuple[Side, float]]:
+    """The parts of the bar over the legend: each side's share of the time it was seen."""
+    tracked = day.tracked_seconds
+    return [(side, day.totals[side] / tracked if tracked else 0.0) for side in SHOWN]
+
+
+def legend(day: DaySummary) -> list[tuple[Side, str]]:
+    """The time on each side with its share, as the chart's legend and the web page say it."""
+    items = [(side, f"{side_label(side)} {fmt_duration(day.totals[side])} ({day.share(side):.0%})") for side in SHOWN]
+    if day.totals[Side.UNKNOWN]:
+        items.append((Side.UNKNOWN, f"{side_label(Side.UNKNOWN)} {fmt_duration(day.totals[Side.UNKNOWN])}"))
+    return items
+
+
 def _header(fig: Figure, ax, day: DaySummary, title: str, top: float) -> None:
     """Title, a legend that carries the totals, and one bar split by side."""
     _style(ax)
@@ -67,11 +81,8 @@ def _header(fig: Figure, ax, day: DaySummary, title: str, top: float) -> None:
     fig.text(LEFT, top, title, color=TEXT, fontsize=14, fontweight="bold", va="top")
     renderer = fig.canvas.get_renderer()
     x = LEFT
-    items = [(side, f"{side_label(side)} {fmt_duration(day.totals[side])} ({day.share(side):.0%})") for side in SHOWN]
-    if day.totals[Side.UNKNOWN]:
-        items.append((Side.UNKNOWN, f"{side_label(Side.UNKNOWN)} {fmt_duration(day.totals[Side.UNKNOWN])}"))
     legend_y = top - 0.38 / fig.get_figheight()
-    for side, label in items:
+    for side, label in legend(day):
         fig.patches.append(Rectangle(
             (x, legend_y - 0.07 / fig.get_figheight()), 0.012, 0.16 / fig.get_figheight(),
             color=COLORS[side], lw=0, transform=fig.transFigure,
@@ -79,10 +90,8 @@ def _header(fig: Figure, ax, day: DaySummary, title: str, top: float) -> None:
         text = fig.text(x + 0.018, legend_y, label, color=TEXT, fontsize=11, va="center")
         width = text.get_window_extent(renderer).width / fig.bbox.width
         x += 0.018 + width + 0.03
-    tracked = day.tracked_seconds
     left = 0.0
-    for side in SHOWN:
-        width = day.totals[side] / tracked if tracked else 0.0
+    for side, width in bar(day):
         if width > 0:
             # A thin gap between segments keeps neighbouring colours apart.
             ax.add_patch(Rectangle((left, 0), max(width - 0.003, 0.0), 1, color=COLORS[side], lw=0))

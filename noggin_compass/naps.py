@@ -181,6 +181,7 @@ class NapBook:
                 "open": end is None,
                 "start": f"{start:%H:%M}",
                 "end": None if end is None else f"{end:%H:%M}",
+                "started": start,  # to find the nap on the page's timeline
             }
             for nap_id, start, end in naps
         ]

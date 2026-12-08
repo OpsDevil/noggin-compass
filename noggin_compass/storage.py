@@ -161,6 +161,17 @@ class Storage:
         )
         self.flush()
 
+    def climate(self, since: datetime, until: datetime) -> list[tuple[str, Reading]]:
+        """(address, reading) of every thermometer reading in [since, until), in time order."""
+        query = (
+            "SELECT address, ts, temperature, humidity, battery FROM climate"
+            " WHERE ts >= ? AND ts < ? ORDER BY ts"
+        )
+        return [
+            (address, Reading(datetime.fromtimestamp(ts), temperature, None if humidity is None else int(humidity), battery))
+            for address, ts, temperature, humidity, battery in self.conn.execute(query, (since.timestamp(), until.timestamp()))
+        ]
+
     def latest_climate(self) -> dict[str, Reading]:
         """The last reading of each thermometer."""
         query = (

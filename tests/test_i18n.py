@@ -20,6 +20,15 @@ def test_every_language_has_the_same_keys_and_placeholders():
             assert placeholders(text) == placeholders(english[key]), (language, key)
 
 
+def test_texts_are_typed_on_a_plain_keyboard():
+    """Dashes, quotes, dots and arrows as a keyboard types them."""
+    fancy = set("\u2010\u2011\u2012\u2013\u2014\u2015\u2018\u2019\u201a\u201c\u201d\u201e\u2026"
+                "\u00ab\u00bb\u2190\u2192\u2194\u21d2\u00a0\u202f")
+    for language, messages in MESSAGES.items():
+        for key, text in messages.items():
+            assert not fancy & set(text), (language, key)
+
+
 def test_switching_language():
     assert side_label(Side.LEFT) == "left"
     set_language("ru")

@@ -110,7 +110,7 @@ Everything runs on your own computer:
 
 * the camera stream is read over RTSP inside your home network;
 * video is **not recorded**: only numbers go to the database (plus optional snapshots for
-  checking accuracy, off by default);
+  checking accuracy and going back on the web page's timeline, off by default);
 * the camera password stays in an environment variable, your local config or the macOS
   Keychain and never shows up in logs;
 * after the model weights are downloaded once, both models are loaded from `models/` without
@@ -120,7 +120,8 @@ Everything runs on your own computer:
 * Telegram is optional: if you turn it on, alert texts and statistics go through Telegram.
   Pictures only go there if you also allow `/photo` with `telegram.photos: true`.
 * the [web page](#web-page) is off by default and has no password: once it is on, anyone in your
-  home network who opens it sees the camera. It is not meant to be reachable from the internet.
+  home network who opens it sees the camera, and the saved frames if they are kept. It is not meant
+  to be reachable from the internet.
 * thermometer readings stay on your computer too. The thermometers themselves give their readings
   to anyone within Bluetooth range who connects, that is how they are made.
 
@@ -296,22 +297,40 @@ The program can also show a page in a browser on a computer or a phone in your h
 
 * the picture from the camera with what was detected, as in the preview window, updated every second;
 * where the head is and for how long, whether it is time to turn, and left versus right;
-* the thermometers, with buttons to mute the cold alarm or to turn it off while it rings;
-* sleep outside the crib: log it with a button or by the clock, change or delete it;
-* the chart of the last 24 hours or of a day, and the sleep of the last 24 hours.
+* a timeline of the last 24 hours or of a day: the head, sleep, movement, the thermometers and the
+  saved frames, one under another. Tap or drag along it to see the frame of that moment, step
+  frame by frame or from one change to the next (a turn, falling asleep, waking up), or play the
+  night back 10, 60 or 300 times faster. "Live" goes back to the camera;
+* the thermometers, with buttons to mute the cold alarm or to turn it off while it rings. While it
+  rings, it is also at the bottom of the screen with the same buttons;
+* sleep outside the crib: log it with a button or by the clock, change or delete it. A logged sleep
+  is on the timeline too;
+* what the range adds up to: left and right, per day, and the list of sleeps. A line of the list
+  finds that sleep on the timeline.
 
 The sentences are the bot's own, and what is done on the page is done as in Telegram: sleep logged
 on the page is in `/naps` in the chat too. Telegram is not needed for the page.
 
+Keys on a computer: the left and right arrows go a frame back or forward (with Shift a minute, with
+Alt to a change), Space plays, + and - zoom, 0 shows the whole range, L or Esc returns to now, P
+turns the detected points on and off.
+
+Going back needs saved frames: the timeline has a picture only for the moments a frame was saved,
+so turn on `storage.snapshot_every_seconds` (10 suits this well). Without it the timeline still
+shows the head, sleep, movement and the thermometers. The program does not delete saved frames: one
+every 10 s is about 4 GB a day, so keep an eye on the disk (`storage.snapshots_dir`).
+
 ```yaml
 web:
   port: 8080
+storage:
+  snapshot_every_seconds: 10  # frames to go back to on the timeline
 ```
 
 Then open `http://<computer name>:8080`, for example `http://mac-mini.local:8080`; the program
 prints the address when it starts. There is no password: anyone in your home network who opens the
-page sees the camera and can press the buttons, so do not forward the port in your router. With
-`web.host: 127.0.0.1` the page opens only on the computer running the program.
+page sees the camera and the saved frames and can press the buttons, so do not forward the port in
+your router. With `web.host: 127.0.0.1` the page opens only on the computer running the program.
 
 ## Sleep
 
@@ -537,7 +556,7 @@ name, rather than at night when the option is first used.
 | `telegram.chat_ids` | `[]` | Chats that get alerts and may use the bot commands. The `NOGGIN_TELEGRAM_CHAT_IDS` environment variable (comma-separated) takes precedence. |
 | `telegram.photos` | `false` | Allow `/photo` and `/marked`: a picture from the camera, plain or with the detected points. Off by default because the pictures go through Telegram. |
 | **web** | | |
-| `web.port` | `0` (off) | Port of the [web page](#web-page), e.g. `8080`. There is no password: anyone in your home network who opens it sees the camera. |
+| `web.port` | `0` (off) | Port of the [web page](#web-page), e.g. `8080`. There is no password: anyone in your home network who opens it sees the camera, and the saved frames if they are kept. |
 | `web.host` | every network | The address the page listens on. `127.0.0.1`: only the computer running the program. |
 | **motion** | | |
 | `motion.width` | `320` | The frame is shrunk to this width before two frames are compared. Smaller hides more video noise and more of the small movements, larger shows more of both. Like the other `motion` settings, a new value only applies from then on: the measured movement is stored with each frame. |
@@ -556,7 +575,7 @@ name, rather than at night when the option is first used.
 | **storage** | | |
 | `storage.db_path` | `data/noggin-compass.db` | SQLite file with the per-second results. |
 | `storage.snapshots_dir` | `data/snapshots` | Where snapshots are saved. |
-| `storage.snapshot_every_seconds` | `0` (off) | Every N seconds saves the frame and a line in `analysis.jsonl` with all keypoints and the score. Use it to check the accuracy by eye, to recompute statistics later without running the network again, or to train a model of your own. To see what was detected on a snapshot, `uv run noggin-compass draw data/snapshots/2026-11-05/0812*.jpg` draws the points on a copy, as in the preview window. A frame takes about 500 KB, so one every 10 s is about 4 GB a day. |
+| `storage.snapshot_every_seconds` | `0` (off) | Every N seconds saves the frame and a line in `analysis.jsonl` with all keypoints and the score. Use it to check the accuracy by eye, to recompute statistics later without running the network again, or to train a model of your own. To see what was detected on a snapshot, `uv run noggin-compass draw data/snapshots/2026-11-05/0812*.jpg` draws the points on a copy, as in the preview window. The [web page](#web-page) goes back through them on its timeline. A frame takes about 500 KB, so one every 10 s is about 4 GB a day. |
 | `thermometers.devices` | `[]` | The thermometers to read, each with an `address` and an optional `name`. Easiest to fill in with `noggin-compass thermometer`, see [Thermometer](#thermometer). With one thermometer the lines in `/now` and on the preview go without the name; messages and the log use it whenever it is set. |
 | `thermometers.every_minutes` | `10` | How often to read the thermometers. Each reading connects for about 10 s, which costs the coin cell more than the thermometer's own work, so do not go much lower: the room temperature changes slowly anyway. |
 | `thermometers.scan_seconds` | `90` | How long to look for a thermometer before each reading. It advertises every few seconds, and with a weak signal many are lost, so finding one can take most of a minute. The search ends as soon as it is seen, so a longer value costs nothing. Raise it if the log often says a thermometer was not seen. |

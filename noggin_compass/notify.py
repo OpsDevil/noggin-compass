@@ -12,7 +12,7 @@ import threading
 import wave
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 import cv2
@@ -26,8 +26,28 @@ from .i18n import hours_text, t
 from .naps import NapBook
 from .naps import periods as nap_periods
 from .preview import Frame, fit, picture
-from .report import build_report, day_bounds, day_of, fmt_duration, parse_day_start, segments_from, summarize
-from .sleep import SLEEP_LOOKBACK, all_sleep, asleep_seconds, longest_sleep, no_sleep_text, period_lines, within
+from .report import (
+    DaySummary,
+    build_report,
+    day_bounds,
+    day_of,
+    fmt_duration,
+    parse_day_start,
+    segments_from,
+    summarize,
+)
+from .sleep import (
+    SLEEP_LOOKBACK,
+    SleepDay,
+    SleepPeriod,
+    all_sleep,
+    asleep_seconds,
+    longest_sleep,
+    no_sleep_text,
+    period_lines,
+    split_by_day,
+    within,
+)
 from .storage import Storage
 from .telegram import Photo, Reply, TelegramBot, resolve_credentials
 from .thermometer import climate_lines, tip_lines
@@ -210,11 +230,12 @@ def photo_caption(frame: Frame) -> str:
     return t("bot.photo_caption", time=f"{frame.time:%H:%M:%S}", side=side_label(frame.estimate.side), score=score)
 
 
-def camera_photo(frame: Frame, cfg: Config, marked: bool) -> Photo | None:
+def camera_photo(frame: Frame, cfg: Config, marked: bool, width: int = 1600) -> Photo | None:
     """The frame as /photo (plain) or /marked (with what was detected) sends it, and as the web
-    page shows it. None if it could not be encoded."""
+    page shows it, live or saved; the page asks for a narrower one while frames flick by. None if
+    it could not be encoded."""
     image = picture(frame, cfg) if marked else frame.image
-    ok, jpeg = cv2.imencode(".jpg", fit(image, 1600), [cv2.IMWRITE_JPEG_QUALITY, 85])
+    ok, jpeg = cv2.imencode(".jpg", fit(image, width), [cv2.IMWRITE_JPEG_QUALITY, 85])
     return Photo(jpeg.tobytes(), photo_caption(frame)) if ok else None
 
 
@@ -256,6 +277,7 @@ class Now:
 
     side: Side | None = None  # None before the first frame
     head: str = ""  # where the head is, or that there is no data yet
+    stint: str | None = None  # how long the head has been on the side it is on, as `head` says it
     silent: str | None = None  # the camera has sent nothing for a while
     balance: str | None = None  # left and right over alerts.window_hours...
     left: float = 0.0  # ...in seconds
@@ -267,6 +289,25 @@ class Now:
 
     def lines(self) -> list[str]:
         return [line for line in (self.silent, self.head, self.balance, self.turn, self.asleep) if line] + self.climate
+
+
+@dataclass
+class ChartData:
+    """What /chart shows, worked out once for the picture in Telegram and the web page."""
+
+    day: date | None  # None: the last RECENT_WINDOW
+    now: datetime
+    since: datetime
+    until: datetime
+    title: str
+    empty: str  # said instead of the chart when there is no data
+    summary: DaySummary | None  # the head over [since, until); None without data
+    periods: list[SleepPeriod]  # the sleeps that overlap [since, until), whole
+    sleep: list[SleepPeriod]  # the same, cut to [since, until), as the chart draws them
+    activity: list[tuple[datetime, Side, float | None]]  # (time, side, motion) from SLEEP_LOOKBACK before since
+    days: list[DaySummary]  # the days up to the one shown, for left versus right per day
+    buttons: list[list[tuple[str, str]]]  # the other days and the last RECENT_WINDOW
+    day_start: time
 
 
 def segments(samples: list, cfg: Config) -> list[Segment]:
@@ -296,6 +337,9 @@ class Notifier:
         # Commands and buttons come from the bot's thread and from the web page's threads; one at
         # a time, as matplotlib does not promise to draw two charts at once safely.
         self._answering = threading.Lock()
+        # Goes up each time sleep outside the crib is logged, changed or deleted, from the bot or
+        # the web page: what was made from the old naps is made again.
+        self.changes = 0
         self._stopped = threading.Event()
         self._started = self.clock()
         token, chat_ids = resolve_credentials(cfg.telegram.token, cfg.telegram.chat_ids) if live else (None, [])
@@ -357,7 +401,11 @@ class Notifier:
 
     def press(self, data: str) -> str | Reply | Photo | None:
         with self._answering:
-            return self._press(data)
+            try:
+                return self._press(data)
+            finally:
+                if data.startswith("nap:"):
+                    self.changes += 1
 
     def _press(self, data: str) -> str | Reply | Photo | None:
         if data.startswith("climate:"):
@@ -395,7 +443,11 @@ class Notifier:
 
     def handle_command(self, text: str) -> str | Photo | Reply:
         with self._answering:
-            return self._command(text)
+            try:
+                return self._command(text)
+            finally:
+                if command_name(text) == "/nap":
+                    self.changes += 1
 
     def _command(self, text: str) -> str | Photo | Reply:
         command = command_name(text)
@@ -442,14 +494,14 @@ class Notifier:
         photo = None if frame is None else camera_photo(frame, self.cfg, marked)
         return t("bot.no_data") if photo is None else photo
 
-    def _window(self, since: datetime, until: datetime):
+    def _window(self, since: datetime, until: datetime, ahead: datetime | None = None):
         """Head summary (None without data), the sleeps that overlap [since, until) (whole;
         `within` cuts them to it for the numbers), and the raw activity. A sleep that began earlier
-        is found too."""
+        is found too, and with `ahead` one that went on after `until`, up to then."""
         storage = Storage(self.cfg.storage.db_path)
         try:
             samples = storage.samples(since, until)
-            activity = storage.activity(since - SLEEP_LOOKBACK, until)
+            activity = storage.activity(since - SLEEP_LOOKBACK, ahead or until)
             naps = nap_periods(storage, since, until, now=self.clock())
         finally:
             storage.close()
@@ -463,39 +515,59 @@ class Notifier:
         since = now - RECENT_WINDOW
         return (*self._window(since, now), since)
 
-    def chart(self, day: date | None = None) -> str | Photo:
-        """The last RECENT_WINDOW, or one calendar day, with buttons under it to see another day."""
+    def chart_data(self, day: date | None = None, with_days: bool = True) -> ChartData:
+        """What /chart shows for the last RECENT_WINDOW or one calendar day: the picture in
+        Telegram and the timeline on the web page are both made from this. The per-day panel is
+        most of the work; the web page asks for it apart (chart_days), as it changes slowly."""
         now = self.clock()
         day_start = parse_day_start(self.cfg.tracking.day_starts_at)
         if day is None:
-            summary, periods, _, since = self._recent(now)
+            summary, periods, activity, since = self._recent(now)
             until, title = now, t("chart.title_recent", window=window_text())
+            empty = t("report.no_data")
         else:
             since, end = day_bounds(day, day_start)
             until = min(end, now)
-            summary, periods, _ = self._window(since, until)
+            # A night across midnight is one sleep: the day's piece of it says it goes on.
+            summary, periods, activity = self._window(since, until, min(end + SLEEP_LOOKBACK, now))
             title = t("chart.title_day", date=day_label(day, day_start))
-        # The per-day panel: the days up to the one shown.
+            empty = t("chart.no_data_day", date=day_label(day, day_start))
+        return ChartData(
+            day=day, now=now, since=since, until=until, title=title, empty=empty, summary=summary,
+            periods=periods, sleep=[p.cut(since, until) for p in periods], activity=activity,
+            days=self._days(until, day_start) if with_days else [],
+            buttons=self._chart_buttons(day_of(now, day_start)), day_start=day_start,
+        )
+
+    def chart_days(self, day: date | None = None) -> list[DaySummary]:
+        """The per-day panel of /chart for the same range: the days up to the one shown."""
+        now = self.clock()
+        day_start = parse_day_start(self.cfg.tracking.day_starts_at)
+        until = now if day is None else min(day_bounds(day, day_start)[1], now)
+        return self._days(until, day_start)
+
+    def _days(self, until: datetime, day_start: time) -> list[DaySummary]:
         first = day_bounds(day_of(until, day_start) - timedelta(days=DAYS_SHOWN - 1), day_start)[0]
         storage = Storage(self.cfg.storage.db_path)
         try:
             samples = storage.samples(first, until)
         finally:
             storage.close()
-        days = build_report(
+        return build_report(
             samples,
             center_threshold=self.cfg.head.center_threshold,
             confirm_seconds=self.cfg.tracking.confirm_seconds,
             gap_seconds=self.cfg.tracking.gap_seconds,
             day_start=day_start,
         )
-        buttons = self._chart_buttons(day_of(now, day_start))
-        clipped = [p for p in within(periods, since) if p.start < until]
-        png = render_chart(summary, clipped, days, title, day_start)
+
+    def chart(self, day: date | None = None) -> str | Photo:
+        """The last RECENT_WINDOW, or one calendar day, with buttons under it to see another day."""
+        data = self.chart_data(day)
+        png = render_chart(data.summary, data.sleep, data.days, data.title, data.day_start)
         if png is None:
-            empty = t("report.no_data") if day is None else t("chart.no_data_day", date=day_label(day, day_start))
-            return Reply(empty, buttons)
-        return Photo(png, t("bot.chart_caption", time=f"{now:%H:%M}"), filename="chart.png", buttons=buttons)
+            return Reply(data.empty, data.buttons)
+        return Photo(png, t("bot.chart_caption", time=f"{data.now:%H:%M}"), filename="chart.png", buttons=data.buttons)
 
     @staticmethod
     def _chart_buttons(today: date) -> list[list[tuple[str, str]]]:
@@ -515,7 +587,8 @@ class Notifier:
             now.silent = t("bot.camera_silent", time=f"{status.time:%H:%M}")
         side = status.current.side
         if side in (Side.LEFT, Side.RIGHT):
-            now.head = t("bot.now_side", side=side_label(side), duration=fmt_duration(status.stint))
+            now.stint = fmt_duration(status.stint)
+            now.head = t("bot.now_side", side=side_label(side), duration=now.stint)
         else:
             now.head = t(f"bot.now_{side.value}")
         if status.totals:
@@ -566,19 +639,32 @@ class Notifier:
     def sleep_text(self) -> str:
         now = self.clock()
         _, periods, activity, since = self._recent(now)
+        total, lines = self.sleep_lines(periods, activity, since, now)
+        return "\n".join([total] + [line for _, line in lines])
+
+    def sleep_lines(
+        self,
+        periods: list[SleepPeriod],
+        activity: list[tuple[datetime, Side, float | None]],
+        since: datetime,
+        now: datetime,
+        day: date | None = None,
+    ) -> tuple[str, list[tuple[SleepPeriod, str]]]:
+        """The sleep since `since` as /sleep words it, or of a calendar day as the report does: a
+        line with the totals, then each sleep with its line."""
+        if day is not None:
+            periods = split_by_day(periods, parse_day_start(self.cfg.tracking.day_starts_at)).get(day, [])
         if not periods:
-            return no_sleep_text(activity)
-        inside = within(periods, since)
-        lines = [
-            t(
-                "bot.sleep",
-                window=window_text(),
-                total=fmt_duration(asleep_seconds(inside)),
-                count=len(periods),
-                longest=fmt_duration(longest_sleep(inside)),
-            )
-        ]
-        return "\n".join(lines + period_lines(periods, now))
+            return no_sleep_text(activity), []
+        if day is None:
+            inside = within(periods, since)
+            total = t("bot.sleep", window=window_text(), total=fmt_duration(asleep_seconds(inside)),
+                      count=len(periods), longest=fmt_duration(longest_sleep(inside)))
+        else:
+            whole = SleepDay(day, periods)
+            total = t("sleep.day", total=fmt_duration(whole.total), count=whole.count,
+                      longest=fmt_duration(whole.longest))
+        return total, list(zip(periods, period_lines(periods, now)))
 
     def stats_text(self) -> str:
         now = self.clock()

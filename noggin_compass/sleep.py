@@ -106,24 +106,38 @@ def asleep_seconds(periods: list[SleepPeriod]) -> float:
     return sum((b - a).total_seconds() for a, b in _union([(p.start, p.end) for p in periods]))
 
 
-def classify_minutes(
+@dataclass(frozen=True)
+class MinuteMotion:
+    kind: Minute
+    # The share of the minute's frames with movement; None where it was not measured enough.
+    moving: float | None = None
+
+
+def minute_motion(
     samples: list[tuple[datetime, Side, float | None]], cfg: SleepConfig
-) -> dict[datetime, Minute]:
+) -> dict[datetime, MinuteMotion]:
+    """Each minute with data, still or restless and how much of it moved: what sleep is told from."""
     buckets: dict[datetime, list[tuple[Side, float | None]]] = defaultdict(list)
     for ts, side, motion in samples:
         buckets[ts.replace(second=0, microsecond=0)].append((side, motion))
     minutes = {}
     for minute, rows in buckets.items():
         if 2 * sum(side == Side.ABSENT for side, _ in rows) > len(rows):
-            minutes[minute] = Minute.OUT
+            minutes[minute] = MinuteMotion(Minute.OUT)
             continue
         motions = [m for _, m in rows if m is not None]
         if len(motions) < cfg.min_frames:
-            minutes[minute] = Minute.MISSING
+            minutes[minute] = MinuteMotion(Minute.MISSING)
             continue
         moving = sum(m >= cfg.frame_motion for m in motions) / len(motions)
-        minutes[minute] = Minute.RESTLESS if moving >= cfg.restless_share else Minute.STILL
+        minutes[minute] = MinuteMotion(Minute.RESTLESS if moving >= cfg.restless_share else Minute.STILL, moving)
     return minutes
+
+
+def classify_minutes(
+    samples: list[tuple[datetime, Side, float | None]], cfg: SleepConfig
+) -> dict[datetime, Minute]:
+    return {minute: motion.kind for minute, motion in minute_motion(samples, cfg).items()}
 
 
 def _short_absences_still(minutes: dict[datetime, Minute], out_minutes: int) -> dict[datetime, Minute]:

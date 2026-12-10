@@ -40,9 +40,16 @@ WEAK_SIGNAL = -85
 @dataclass(frozen=True)
 class Reading:
     time: datetime
-    temperature: float  # degrees Celsius
+    temperature: float  # degrees Celsius, to the hundredth as the thermometer sends it
     humidity: int  # percent
     battery: float  # volts
+
+    @property
+    def degrees(self) -> float:
+        """The temperature to a tenth of a degree. Whatever is shown and whatever is compared with
+        a limit goes by this number and not by the hundredths, so the alarm cannot disagree with
+        the screen: a reading shown as the limit itself is not below it."""
+        return round(self.temperature, 1)
 
 
 @dataclass(frozen=True)
@@ -172,9 +179,9 @@ def tips(reading: Reading, limits: ClimateLimits) -> list[tuple[str, str]]:
     does, the alarm speaks for it."""
     found = []
     degrees = {"low": f"{limits.cold_below:g}", "high": f"{limits.hot_above:g}"}
-    if reading.temperature > limits.hot_above:
+    if reading.degrees > limits.hot_above:
         found.append(("hot", t("climate.tip.hot", **degrees)))
-    elif reading.temperature < limits.cold_below and not limits.alarm:
+    elif reading.degrees < limits.cold_below and not limits.alarm:
         found.append(("cold", t("climate.tip.cold", **degrees)))
     percent = {"low": f"{limits.dry_below:g}", "high": f"{limits.humid_above:g}"}
     if reading.humidity < limits.dry_below:
@@ -191,7 +198,7 @@ def signal_label(rssi: int) -> str:
 
 
 def reading_text(reading: Reading) -> str:
-    return t("thermo.reading", temperature=f"{reading.temperature:.1f}", humidity=reading.humidity)
+    return t("thermo.reading", temperature=f"{reading.degrees:.1f}", humidity=reading.humidity)
 
 
 def climate_lines(
@@ -280,10 +287,13 @@ class ThermometerPoller:
         while not self._stop.is_set():
             await self._read_all(storage)
             minutes = self.every_minutes if self.watch is None else self.watch.poll_minutes()
-            # Wait in short steps so that stop() is noticed.
+            # Wait in short steps so that stop() is noticed, and so is the watch asking for a
+            # reading at once.
             for _ in range(int(minutes * 60)):
                 if self._stop.is_set():
                     return
+                if self.watch is not None and self.watch.read_now():
+                    break
                 await asyncio.sleep(1)
 
     async def _read_all(self, storage) -> None:

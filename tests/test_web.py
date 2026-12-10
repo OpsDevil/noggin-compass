@@ -301,6 +301,10 @@ def test_thermometer_tiles_come_from_the_alarms_readings(cfg):
     assert room["ago"] == "1 h 00 min ago" and room["off"] == []  # an hour-old reading may be over
     assert room["battery"] == 'The battery in the thermometer "Room" is running low.'
     assert (climate["alarm"], climate["muted"], climate["ringing"]) == (True, False, False)
+    # A tile showing the limit itself is not marked cold: the mark goes by the number shown.
+    notifier.climate.remember({CRIB: Reading(now, 17.96, 48, 2.84)})
+    crib = web.WebPage(notifier, "127.0.0.1", 0).climate()["tiles"][0]
+    assert (crib["temperature"], crib["off"]) == ("18.0", [])
     notifier.climate.mute(2)
     climate = web.WebPage(notifier, "127.0.0.1", 0).climate()
     assert climate["muted"] and climate["status"] == ["The cold alarm is muted until 05:00."]

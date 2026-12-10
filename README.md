@@ -284,7 +284,8 @@ Every alert can be turned off:
   For a walk or while the room is aired, `/mute` in Telegram mutes the cold alarm for 2 hours
   (`thermometers.cold.mute_hours`; `/mute 3` for three), and so does the **Mute for 2 h** button
   under a cold message; `/unmute` turns it back on, and when the time is up it comes back by
-  itself, starting over from the beeping if it is still cold. Only the cold alarm is muted:
+  itself. Either way the thermometers are read at once, and if it is still cold, it starts over
+  from the beeping. Only the cold alarm is muted:
   "time to turn" and the silent camera go on as usual. `alarm: false` next to a thermometer turns
   the cold alarm off for that one, and `thermometers.limits.alarm: false` for all of them (cold
   then only gives a tip).
@@ -444,8 +445,10 @@ kept). Restart `noggin-compass run` to start reading.
 ### Cold alarm
 
 For a window or a door left open at night. The rule is the limit and nothing else: below
-`thermometers.limits.cold_below` (18 °C) it is cold, at 18 °C or above it is not. When a
-thermometer shows less than that:
+`thermometers.limits.cold_below` (18 °C) it is cold, at 18 °C or above it is not. The thermometer
+sends hundredths of a degree; the program rounds them to tenths, shows that number and compares
+that same number with the limits, so 17.96 °C is shown as 18.0 °C and is not cold. When a
+thermometer shows less than the limit:
 
 1. Four short beeps on the computer running the program every 10 seconds (`quiet_every_seconds`), and
    one Telegram message:

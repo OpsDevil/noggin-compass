@@ -14,7 +14,7 @@ from noggin_compass.config import (
 )
 from noggin_compass.storage import Storage
 from noggin_compass.telegram import Reply, TelegramBot
-from noggin_compass.thermometer import Found, Reading, battery_percent, climate_lines, menu, tip_lines
+from noggin_compass.thermometer import Found, Reading, battery_percent, climate_lines, menu, tip_lines, tips
 
 CRIB = "5E1A7C30-9B2D-4F86-A1C4-3D7E9F2B6A18"
 ROOM = "C9047B2E-61D3-4A5F-8E2B-07F4D1A93C5D"
@@ -119,6 +119,18 @@ def test_only_the_limit_counts():
     assert night.read(18.0) is None
     assert night.take() == ["Crib: 18.0 °C, no longer cold."]
     assert night.sent == [] and night.watch.poll_minutes() == 2  # still close to the limit
+
+
+def test_the_number_shown_is_the_number_compared():
+    night = Night()
+    assert night.read(17.96) is None and night.take() == []  # shown as 18.0: at the limit, not cold
+    assert night.read(17.94) == "quiet"
+    assert night.take()[0].startswith("Crib: 17.9 °C, colder than 18 °C.")
+    assert night.read(17.96) is None
+    assert night.take() == ["Crib: 18.0 °C, no longer cold."]
+    limits = ClimateLimits()  # the tips go by it too
+    assert tips(Reading(START, 22.04, 50, 2.9), limits) == []
+    assert [kind for kind, _ in tips(Reading(START, 22.06, 50, 2.9), limits)] == ["hot"]
 
 
 def test_the_alarm_ends_when_warm_even_after_off():
@@ -467,9 +479,11 @@ def test_mute_stops_the_cold_alarm_for_hours_and_it_starts_over_after():
     assert night.read(16.0) is None and night.take() == []  # the window is open: nothing
     assert night.watch.status_lines() == ["The cold alarm is muted until 04:10."]
     assert night.watch.poll_minutes() == 10  # no need to follow it closely meanwhile
+    assert not night.watch.read_now()
     night.clock.wait(90)
     assert night.watch.tick() is None
     assert night.take() == ["The cold alarm is on again."]
+    assert night.watch.read_now() and not night.watch.read_now()  # a reading at once, asked for once
     assert night.read(17.0) == "quiet"  # still cold: from the start, quietly
     assert night.take()[0].startswith("Crib: 17.0 °C, colder than 18 °C.")
 
@@ -481,4 +495,8 @@ def test_unmute_brings_the_cold_alarm_back_at_once():
     assert night.take() == []
     answer = night.watch.press("climate:unmute")
     assert answer.text == "The cold alarm is on." and answer.buttons == [[("Mute for 2 h", "climate:mute:2")]]
+    # The poller is asked for a reading at once: the one taken while muted decided nothing.
+    assert night.watch.read_now() and not night.watch.read_now()
     assert night.read(17.0) == "quiet"
+    night.watch.press("climate:unmute")  # not muted: nothing to read for
+    assert not night.watch.read_now()

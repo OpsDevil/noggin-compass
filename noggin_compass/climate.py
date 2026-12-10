@@ -37,7 +37,7 @@ MUTE_CHOICES = (1, 2, 3, 4)  # hours offered as buttons
 class Cold:
     stage: str  # "quiet", "alarm", or "off" for an alarm turned off for a while
     since: datetime  # when the stage began
-    temperature: float  # the temperature then
+    temperature: float  # the temperature then, to a tenth as shown
     reason: str = "climate.alarm"  # what the alarm message says
     sent: datetime | None = None  # the last alarm message
 
@@ -74,6 +74,10 @@ class ClimateWatch:
         # Muted from Telegram until then (/mute): no cold alarm, no beeping. Only the cold alarm:
         # "time to turn" and the silent camera are not about the room's temperature.
         self._muted_until: datetime | None = None
+        # Set when the mute ends: the poller reads the thermometers at once instead of waiting out
+        # its pause, as nothing is decided without a new reading and the last one may be a whole
+        # poll old.
+        self._read_now = False
         self._lock = threading.Lock()
 
     def readings(self) -> dict[str, Reading]:
@@ -109,7 +113,7 @@ class ClimateWatch:
             self._check_tips(device, reading, now)
             limits = device.limits_from(self.cfg.limits)
             if limits.alarm and not self._muted(now):
-                self._check_cold(device, reading.temperature, limits.cold_below, now)
+                self._check_cold(device, reading.degrees, limits.cold_below, now)
         self._flush()
 
     def no_answer(self, device: Thermometer) -> None:
@@ -138,9 +142,16 @@ class ClimateWatch:
             for address, reading in self.latest.items():
                 device = self._devices.get(address)
                 limits = device.limits_from(self.cfg.limits) if device else None
-                if limits and limits.alarm and reading.temperature < limits.cold_below + cold.close_degrees:
+                if limits and limits.alarm and reading.degrees < limits.cold_below + cold.close_degrees:
                     return min(cold.every_minutes, self.cfg.every_minutes)
         return self.cfg.every_minutes
+
+    def read_now(self) -> bool:
+        """Asked by the poller while it waits for the next poll: whether to read at once instead.
+        Yes once, right after the mute ends."""
+        with self._lock:
+            asked, self._read_now = self._read_now, False
+            return asked
 
     # Called by the siren every second and by the bot.
 
@@ -152,6 +163,7 @@ class ClimateWatch:
             now = self.clock()
             if self._muted_until is not None and now >= self._muted_until:
                 self._muted_until = None
+                self._read_now = True
                 log.info(t("climate.mute_over"))
                 self._say(t("climate.mute_over"), silent=True)
             if self._muted(now):
@@ -171,8 +183,9 @@ class ClimateWatch:
         return sound
 
     def mute(self, hours: float) -> Reply:
-        """Mute the cold alarm for `hours`: what is going on stops at once, and if it is still cold
-        when the time is up, it starts over from the quiet beep."""
+        """Mute the cold alarm for `hours`: what is going on stops at once. When the time is up
+        the thermometers are read at once, and if it is still cold, it starts over from the quiet
+        beep."""
         with self._lock:
             until = self.clock() + timedelta(hours=hours)
             self._muted_until = until
@@ -182,6 +195,8 @@ class ClimateWatch:
 
     def unmute(self) -> Reply:
         with self._lock:
+            if self._muted_until is not None:
+                self._read_now = True
             self._muted_until = None
         log.info(t("climate.unmute_log"))
         return Reply(t("climate.unmuted"), [[(t("climate.btn_mute", hours=self._hours()), MUTE + self._hours())]])
@@ -213,7 +228,7 @@ class ClimateWatch:
             ringing = [address for address, state in self.cold.items() if state.stage == "alarm"]
             for address in ringing:
                 reading = self.latest.get(address)
-                temperature = reading.temperature if reading else self.cold[address].temperature
+                temperature = reading.degrees if reading else self.cold[address].temperature
                 self.cold[address] = Cold("off", now, temperature)
             # Pressed on a second phone after the first: it is off all the same.
             silenced = any(state.stage == "off" for state in self.cold.values())
@@ -252,7 +267,8 @@ class ClimateWatch:
         return self._muted_until is not None and now < self._muted_until
 
     def _check_cold(self, device: Thermometer, temperature: float, limit: float, now: datetime) -> None:
-        """Below the limit it is cold, at the limit or above it is not: no other rule."""
+        """Below the limit it is cold, at the limit or above it is not: no other rule. The
+        temperature is the reading's `degrees`, the very number the messages show."""
         address = device.address
         state = self.cold.get(address)
         name = self._name(device)
@@ -284,7 +300,7 @@ class ClimateWatch:
 
     def _alarm_message(self, address: str, state: Cold, first: bool) -> None:
         reading = self.latest.get(address)
-        temperature = reading.temperature if reading else state.temperature
+        temperature = reading.degrees if reading else state.temperature
         device = self._devices[address]
         limit = device.limits_from(self.cfg.limits).cold_below
         text = t(state.reason, name=self._name(device), temperature=f"{temperature:.1f}", limit=f"{limit:g}")

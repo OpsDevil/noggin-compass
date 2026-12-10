@@ -137,7 +137,8 @@ thermometers:
   tips_every_hours: 3       # a tip about heat or humidity comes, without a sound, no more often than this
 
   # For every thermometer that has no limits of its own. The defaults follow common pediatric
-  # advice for a baby's sleep: 18-22 °C and 40-60% humidity.
+  # advice for a baby's sleep: 18-22 °C and 40-60% humidity. The temperature is compared as it is
+  # shown, to a tenth of a degree: 17.96 °C is 18.0 °C and not below 18.
   limits:
     cold_below: 18          # the cold alarm starts below this
     hot_above: 22           # above this, a tip to dress the baby lighter or turn the heating down

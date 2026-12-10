@@ -259,13 +259,13 @@ class WebPage:
                 old = stale(reading, now, thermometers.every_minutes)
                 # What is off for a baby's sleep, to colour the tile; an old reading may be over.
                 off = [] if old else [kind for kind, _ in tips(reading, limits)]
-                if not old and reading.temperature < limits.cold_below and "cold" not in off:
+                if not old and reading.degrees < limits.cold_below and "cold" not in off:
                     off.append("cold")
                 battery = None
                 if reading.battery < thermometers.low_battery_volts:
                     battery = t("thermo.battery_low_one") if len(devices) == 1 else t("thermo.battery_low", name=tile["name"])
                 tile.update(
-                    temperature=f"{reading.temperature:.1f}",
+                    temperature=f"{reading.degrees:.1f}",
                     details=t("web.reading_details", humidity=reading.humidity,
                               percent=battery_percent(reading.battery)),
                     ago=t("web.ago", ago=fmt_duration((now - reading.time).total_seconds())) if old else None,
@@ -405,7 +405,7 @@ class WebPage:
             storage.close()
         points: dict[str, list] = defaultdict(list)
         for address, reading in readings:
-            points[address].append([wall(reading.time), round(reading.temperature, 1), reading.humidity])
+            points[address].append([wall(reading.time), reading.degrees, reading.humidity])
         series = []
         for device in devices:
             limits = device.limits_from(thermometers.limits)

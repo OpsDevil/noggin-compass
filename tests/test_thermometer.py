@@ -209,6 +209,37 @@ def test_a_thermometer_that_does_not_answer_is_logged_once(tmp_path, monkeypatch
     storage.close()
 
 
+def test_the_watch_can_ask_for_a_reading_at_once(tmp_path, monkeypatch):
+    polls = []
+
+    async def fake_read_all(addresses, scan_seconds):
+        polls.append(len(polls))
+        if len(polls) == 2:
+            poller._stop.set()
+        return
+        yield  # an async generator, like the real one
+
+    class Watch:
+        asked = [True]
+
+        def poll_minutes(self):
+            return 10
+
+        def read_now(self):
+            return bool(self.asked and self.asked.pop())
+
+    async def no_pause(seconds):
+        raise AssertionError("waited for the next poll")
+
+    monkeypatch.setattr(thermometer_module, "read_all", fake_read_all)
+    monkeypatch.setattr(thermometer_module.asyncio, "sleep", no_pause)
+    poller = ThermometerPoller([Thermometer(CRIB, "Crib")], str(tmp_path / "db.sqlite"), 10, 60, Watch())
+    storage = Storage(tmp_path / "db.sqlite")
+    asyncio.run(poller._poll(storage))
+    storage.close()
+    assert polls == [0, 1]  # the second without the 10 min in between
+
+
 def test_bluetooth_off_counts_as_no_answer_from_each(tmp_path, monkeypatch):
     async def broken(addresses, scan_seconds):
         raise OSError("Bluetooth is off")

@@ -1,6 +1,6 @@
 [project]
 name = "noggin-compass"
-version = "0.2.0"
+version = "0.3.0"
 description = "Tracks how long a sleeping baby's head is turned left, right or straight"
 readme = "README.md"
 license = "AGPL-3.0-only"
